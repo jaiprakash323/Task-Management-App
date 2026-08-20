@@ -4,7 +4,7 @@ A secure, full-stack Task Management web application built with **Node.js/Expres
 
 ---
 
-## 🚀 Quick Start Guide
+## Quick Start Guide
 
 ### Prerequisites
 - **Node.js**: v18.x or v20.x+ installed
@@ -48,7 +48,7 @@ The frontend application will launch at: `http://localhost:3000`
 
 ---
 
-## 🔑 Demo Account
+## Demo Account
 
 For quick testing and evaluation, click the **"Fill Quick Demo Credentials"** button on the Login page, or register a new user:
 - **Email**: `demo@taskpulse.com`
@@ -56,25 +56,25 @@ For quick testing and evaluation, click the **"Fill Quick Demo Credentials"** bu
 
 ---
 
-## ✨ Features Overview
+## Features Overview
 
-### 🔒 User Authentication & Security
+### User Authentication & Security
 - **JWT Authentication**: Password hashing using `bcryptjs` and stateless Bearer token authorization.
 - **Private Workspaces**: Each task belongs exclusively to the logged-in user (`req.user._id`).
 - **Client Route Guards**: Protected routes automatically redirect unauthenticated users to `/login`.
 
-### 📋 Task Management (CRUD)
+### Task Management (CRUD)
 - **Attributes**: Title, description, status (`PENDING`, `IN_PROGRESS`, `DONE`), priority (`LOW`, `MEDIUM`, `HIGH`), due date, location (city name), and file attachments.
 - **Interactive UI**: Modal forms for creation and editing, quick status toggle switches, and detailed view modals.
 
-### 🔍 Filtering, Sorting & Pagination
+### Filtering, Sorting & Pagination
 - **Filters**: Filter tasks dynamically by status (`PENDING`, `IN_PROGRESS`, `DONE`) and priority (`LOW`, `MEDIUM`, `HIGH`).
 - **Date Range**: Filter tasks within custom `startDate` and `endDate` boundaries.
 - **Search**: Instant text search across task title, description, and location.
 - **Sorting**: Sort by creation date, due date, priority, or title in ascending/descending order.
 - **Pagination**: Server-side pagination with configurable page limits (`6`, `9`, `15`, `30`).
 
-### ☁️ Third-Party Integrations
+### Third-Party Integrations
 1. **Email Notifications (Nodemailer / SMTP / Resend)**:
    - Automated task creation confirmation email sent upon task creation.
    - Automated completion notification email sent when a task status transitions to `DONE`.
@@ -86,7 +86,7 @@ For quick testing and evaluation, click the **"Fill Quick Demo Credentials"** bu
 
 ---
 
-## 🛠️ Tech Stack & Directory Structure
+## Tech Stack & Directory Structure
 
 ```
 TaskManagement/
@@ -113,7 +113,7 @@ TaskManagement/
 
 ---
 
-## 📡 REST API Documentation
+## REST API Documentation
 
 | Method | Endpoint | Access | Description |
 | :--- | :--- | :--- | :--- |
@@ -129,7 +129,7 @@ TaskManagement/
 
 ---
 
-## ⚙️ Environment Variables
+## Environment Variables
 
 ### Backend (`/backend/.env`)
 ```env

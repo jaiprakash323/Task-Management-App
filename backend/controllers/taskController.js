@@ -1,12 +1,22 @@
+const mongoose = require('mongoose');
 const Task = require('../models/Task');
 const { getWeatherByCity } = require('../utils/weatherService');
 const { sendTaskCreatedEmail, sendTaskCompletedEmail } = require('../utils/emailService');
 
+// Helper to check DB connection state
+const isDBConnected = () => mongoose.connection.readyState === 1;
+const dbUnavailableResponse = (res) =>
+  res.status(503).json({
+    message: 'Database connection is currently unavailable. Please check backend MONGO_URI configuration.',
+  });
+
 // @desc    Get user tasks with filtering, search, pagination & sorting
 // @route   GET /api/tasks
 // @access  Private
-const getTasks = async (req, res) => {
+const getTasks = async (req, res, next) => {
   try {
+    if (!isDBConnected()) return dbUnavailableResponse(res);
+
     const {
       page = 1,
       limit = 9,
@@ -30,7 +40,7 @@ const getTasks = async (req, res) => {
       query.priority = priority;
     }
 
-    if (search && search.trim() !== '') {
+    if (search && typeof search === 'string' && search.trim() !== '') {
       const searchRegex = new RegExp(search.trim(), 'i');
       query.$or = [
         { title: searchRegex },
@@ -42,24 +52,34 @@ const getTasks = async (req, res) => {
     if (startDate || endDate) {
       query.dueDate = {};
       if (startDate) {
-        query.dueDate.$gte = new Date(startDate);
+        const sDate = new Date(startDate);
+        if (!isNaN(sDate.getTime())) {
+          query.dueDate.$gte = sDate;
+        }
       }
       if (endDate) {
-        // Set end of day
-        const end = new Date(endDate);
-        end.setHours(23, 59, 59, 999);
-        query.dueDate.$lte = end;
+        const eDate = new Date(endDate);
+        if (!isNaN(eDate.getTime())) {
+          eDate.setHours(23, 59, 59, 999);
+          query.dueDate.$lte = eDate;
+        }
+      }
+      if (Object.keys(query.dueDate).length === 0) {
+        delete query.dueDate;
       }
     }
 
-    const numericPage = Math.max(1, parseInt(page, 10));
-    const numericLimit = Math.max(1, parseInt(limit, 10));
+    const parsedPage = parseInt(page, 10);
+    const numericPage = isNaN(parsedPage) || parsedPage < 1 ? 1 : parsedPage;
+    const parsedLimit = parseInt(limit, 10);
+    const numericLimit = isNaN(parsedLimit) || parsedLimit < 1 ? 9 : parsedLimit;
     const skip = (numericPage - 1) * numericLimit;
 
-    // Build sort object
+    // Build sort object safely
+    const allowedSortFields = ['createdAt', 'dueDate', 'priority', 'status', 'title'];
+    const safeSortBy = allowedSortFields.includes(sortBy) ? sortBy : 'createdAt';
     const sort = {};
-    const direction = sortOrder === 'asc' ? 1 : -1;
-    sort[sortBy] = direction;
+    sort[safeSortBy] = sortOrder === 'asc' ? 1 : -1;
 
     const [tasks, total] = await Promise.all([
       Task.find(query)
@@ -97,15 +117,21 @@ const getTasks = async (req, res) => {
     });
   } catch (error) {
     console.error('[Get Tasks Error]:', error.message);
-    res.status(500).json({ message: 'Failed to fetch tasks', error: error.message });
+    next(error);
   }
 };
 
 // @desc    Get single task by ID
 // @route   GET /api/tasks/:id
 // @access  Private
-const getTaskById = async (req, res) => {
+const getTaskById = async (req, res, next) => {
   try {
+    if (!isDBConnected()) return dbUnavailableResponse(res);
+
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ message: 'Invalid task ID format' });
+    }
+
     const task = await Task.findById(req.params.id);
 
     if (!task) {
@@ -125,18 +151,20 @@ const getTaskById = async (req, res) => {
     res.json(taskObj);
   } catch (error) {
     console.error('[Get Task By ID Error]:', error.message);
-    res.status(500).json({ message: 'Error fetching task details', error: error.message });
+    next(error);
   }
 };
 
 // @desc    Create new task
 // @route   POST /api/tasks
 // @access  Private
-const createTask = async (req, res) => {
+const createTask = async (req, res, next) => {
   try {
-    const { title, description, status, priority, dueDate, location } = req.body;
+    if (!isDBConnected()) return dbUnavailableResponse(res);
 
-    if (!title || title.trim() === '') {
+    const { title, description, status, priority, dueDate, location } = req.body || {};
+
+    if (!title || typeof title !== 'string' || title.trim() === '') {
       return res.status(400).json({ message: 'Task title is required' });
     }
 
@@ -145,27 +173,33 @@ const createTask = async (req, res) => {
     let fileType = '';
 
     if (req.file) {
-      // If using Cloudinary, file path is Cloudinary URL.
-      // If using local storage, generate static URL.
-      if (req.file.path.startsWith('http')) {
+      if (req.file.path && req.file.path.startsWith('http')) {
         fileUrl = req.file.path;
-      } else {
+      } else if (req.file.filename) {
         const protocol = req.protocol;
         const host = req.get('host');
         fileUrl = `${protocol}://${host}/uploads/${req.file.filename}`;
       }
-      fileName = req.file.originalname;
-      fileType = req.file.mimetype;
+      fileName = req.file.originalname || '';
+      fileType = req.file.mimetype || '';
+    }
+
+    let parsedDueDate;
+    if (dueDate) {
+      const d = new Date(dueDate);
+      if (!isNaN(d.getTime())) {
+        parsedDueDate = d;
+      }
     }
 
     const task = await Task.create({
       user: req.user._id,
-      title,
-      description,
+      title: title.trim(),
+      description: description ? description.trim() : '',
       status: status || 'PENDING',
       priority: priority || 'MEDIUM',
-      dueDate: dueDate ? new Date(dueDate) : undefined,
-      location: location || '',
+      dueDate: parsedDueDate,
+      location: location ? location.trim() : '',
       fileUrl,
       fileName,
       fileType,
@@ -182,15 +216,21 @@ const createTask = async (req, res) => {
     res.status(201).json(taskObj);
   } catch (error) {
     console.error('[Create Task Error]:', error.message);
-    res.status(500).json({ message: 'Failed to create task', error: error.message });
+    next(error);
   }
 };
 
 // @desc    Update task
 // @route   PUT /api/tasks/:id
 // @access  Private
-const updateTask = async (req, res) => {
+const updateTask = async (req, res, next) => {
   try {
+    if (!isDBConnected()) return dbUnavailableResponse(res);
+
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ message: 'Invalid task ID format' });
+    }
+
     const task = await Task.findById(req.params.id);
 
     if (!task) {
@@ -203,25 +243,32 @@ const updateTask = async (req, res) => {
     }
 
     const previousStatus = task.status;
-    const { title, description, status, priority, dueDate, location } = req.body;
+    const { title, description, status, priority, dueDate, location } = req.body || {};
 
-    if (title !== undefined) task.title = title;
-    if (description !== undefined) task.description = description;
+    if (title !== undefined) task.title = title.trim();
+    if (description !== undefined) task.description = description.trim();
     if (status !== undefined) task.status = status;
     if (priority !== undefined) task.priority = priority;
-    if (dueDate !== undefined) task.dueDate = dueDate ? new Date(dueDate) : null;
-    if (location !== undefined) task.location = location;
+    if (dueDate !== undefined) {
+      if (dueDate) {
+        const d = new Date(dueDate);
+        task.dueDate = !isNaN(d.getTime()) ? d : task.dueDate;
+      } else {
+        task.dueDate = null;
+      }
+    }
+    if (location !== undefined) task.location = location.trim();
 
     if (req.file) {
-      if (req.file.path.startsWith('http')) {
+      if (req.file.path && req.file.path.startsWith('http')) {
         task.fileUrl = req.file.path;
-      } else {
+      } else if (req.file.filename) {
         const protocol = req.protocol;
         const host = req.get('host');
         task.fileUrl = `${protocol}://${host}/uploads/${req.file.filename}`;
       }
-      task.fileName = req.file.originalname;
-      task.fileType = req.file.mimetype;
+      task.fileName = req.file.originalname || '';
+      task.fileType = req.file.mimetype || '';
     }
 
     const updatedTask = await task.save();
@@ -239,15 +286,21 @@ const updateTask = async (req, res) => {
     res.json(taskObj);
   } catch (error) {
     console.error('[Update Task Error]:', error.message);
-    res.status(500).json({ message: 'Failed to update task', error: error.message });
+    next(error);
   }
 };
 
 // @desc    Delete task
 // @route   DELETE /api/tasks/:id
 // @access  Private
-const deleteTask = async (req, res) => {
+const deleteTask = async (req, res, next) => {
   try {
+    if (!isDBConnected()) return dbUnavailableResponse(res);
+
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ message: 'Invalid task ID format' });
+    }
+
     const task = await Task.findById(req.params.id);
 
     if (!task) {
@@ -262,15 +315,21 @@ const deleteTask = async (req, res) => {
     res.json({ message: 'Task deleted successfully', id: req.params.id });
   } catch (error) {
     console.error('[Delete Task Error]:', error.message);
-    res.status(500).json({ message: 'Failed to delete task', error: error.message });
+    next(error);
   }
 };
 
 // @desc    Get live weather for task location
 // @route   GET /api/tasks/:id/weather
 // @access  Private
-const getTaskWeather = async (req, res) => {
+const getTaskWeather = async (req, res, next) => {
   try {
+    if (!isDBConnected()) return dbUnavailableResponse(res);
+
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ message: 'Invalid task ID format' });
+    }
+
     const task = await Task.findById(req.params.id);
     if (!task) return res.status(404).json({ message: 'Task not found' });
     if (task.user.toString() !== req.user._id.toString()) {
@@ -284,7 +343,8 @@ const getTaskWeather = async (req, res) => {
     const weather = await getWeatherByCity(task.location);
     res.json(weather);
   } catch (error) {
-    res.status(500).json({ message: 'Failed to fetch weather for task' });
+    console.error('[Get Task Weather Error]:', error.message);
+    next(error);
   }
 };
 
@@ -296,3 +356,4 @@ module.exports = {
   deleteTask,
   getTaskWeather,
 };
+
